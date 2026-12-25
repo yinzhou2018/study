@@ -46,7 +46,7 @@ def build_system_tools(toolset_ids: list) -> list:
           "type": "function",
           "function": {
               "name": "request_user_input",
-              "description": "当关键参数无法推断或指令存在歧义时，向用户提问请求补充信息。调用后本轮操作停止，等待用户回答。",
+              "description": "请求用户的进一步输入，当任务描述不清需要用户澄清或缺少必要信息时使用",
               "parameters": {
                   "type": "object",
                   "properties": {
