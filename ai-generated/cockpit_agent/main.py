@@ -23,6 +23,12 @@ def main():
   parser.add_argument("--provider", default=None,
                       choices=list(PROVIDERS.keys()),
                       help="选择 LLM 供应商 (缺省读取上次选择)")
+  parser.add_argument("--web", action="store_true",
+                      help="以 Web 控制台模式运行（HTTP + SSE 流式对话）")
+  parser.add_argument("--web-host", default="127.0.0.1",
+                      help="Web 控制台监听地址 (默认 127.0.0.1)")
+  parser.add_argument("--web-port", type=int, default=8080,
+                      help="Web 控制台监听端口 (默认 8080)")
   parser.add_argument("--a2a", action="store_true",
                       help="以 A2A gRPC 服务器模式运行，接收外部 Agent 请求")
   parser.add_argument("--a2a-host", default="0.0.0.0",
@@ -52,6 +58,26 @@ def main():
             model=profile["model"],
             provider_id=provider,
         ),
+    )
+    return
+
+  # Web 控制台模式：每个浏览器会话经工厂创建独立 LLM 客户端，
+  # 使 provider 运行期切换互不影响其它会话
+  if args.web:
+    from web_console import serve_web
+
+    def llm_factory():
+      return OpenAICompatibleLLM(
+          base_url=profile["base_url"],
+          api_key=profile["api_key"],
+          model=profile["model"],
+          provider_id=provider,
+      )
+
+    serve_web(
+        host=args.web_host,
+        port=args.web_port,
+        llm_factory=llm_factory,
     )
     return
 

@@ -33,7 +33,9 @@ cockpit_agent/
 ├── a2a_agent.py           # A2A 适配层：TaskStore（context_id→CockpitAgent LRU 管理）+ 消息转换工具
 ├── a2a_server.py          # A2A gRPC 服务器：A2AServiceServicer 实现 + serve() 启动
 ├── a2a_client.py          # A2A gRPC 交互式客户端：流式多轮对话 + INPUT_REQUIRED 自动续接
-├── main.py                # 入口：argparse 解析 --effort/--provider/--interactive/--a2a，跑演示多轮对话
+├── main.py                # 入口：argparse 解析 --effort/--provider/--interactive/--web/--a2a，跑演示多轮对话
+├── web_console.py         # Web 控制台：HTTP 服务器 + SSE 流式对话 API + 会话管理
+├── web/index.html         # Web 控制台前端单页（原生 HTML/JS/CSS，无框架）
 ├── cockpit_agent.py       # CockpitAgent：核心对话编排（chat / chat_stream / _trim_history / reload_skills）
 ├── llm_client.py          # MockLLMClient（离线跑通）+ OpenAICompatibleLLM（真实接口/流式）
 ├── llm_config.py          # 供应商注册表 + effort→payload 映射（⚠️ 已 gitignore，含真实密钥）
@@ -48,6 +50,7 @@ cockpit_agent/
 ├── toolsets.md            # 工具集人类可读文档（由 toolsets.json 派生，仅供参考）
 ├── test_*.py              # 单元测试（unittest）
 ├── requirements.txt
+├── web/                   # Web 控制台静态资源（index.html）
 ├── .gitignore             # 忽略 venv/ __pycache__/ llm_config.py
 └── .vscode/settings.json
 
@@ -83,6 +86,27 @@ CockpitAgent.chat / chat_stream
 - 单轮用户输入最多 `max_turns=8` 轮工具调用，防死循环。
 - 流式模式支持 Esc 打断（`agent.interrupt()` 置标志，循环中 `_check_interrupt()` 抛 `InterruptedError`）。
 - `chat`/`chat_stream`：追加用户消息后自动 `_trim_history`，仅保留 System Prompt + 最近 20 轮用户对话（在 user 消息边界截断），不产生孤儿 tool/assistant 消息。
+
+**Web 控制台模式**（`python3 main.py --web`）：
+
+```
+浏览器（web/index.html）
+  │  GET /api/state → 页面初始化（音区/供应商/effort/工具集/技能）
+  │  POST /api/chat → SSE 流式事件 reasoning/content/tool_call/tool_result/done
+  │  POST /api/stop → agent.interrupt() 打断 → 流式返回 interrupted 事件
+  │  POST /api/config → 切换 zone/provider/effort（provider/effort 持久化偏好）
+  │  POST /api/clear → 丢弃会话 agent，重建 System Prompt
+  │  POST /api/reload → 重新发现技能并刷新 System Prompt
+  ▼
+WebConsoleHandler (web_console.py)
+  └─ WebSessionStore → session_id（X-Session-Id 头）→ CockpitAgent（上限 50，LRU 淘汰）
+       └─ 复用主对话编排链路（chat_stream 回调 → SSE 事件）
+```
+
+- 纯标准库实现（`http.server.ThreadingHTTPServer`），无新依赖；SSE 单向推送适配 `chat_stream` 回调，不使用 WebSocket。
+- 每个浏览器会话（`X-Session-Id` 头）独立 `CockpitAgent`，LLM 客户端经 `llm_factory` 工厂逐会话创建，provider 运行期切换互不影响其它会话。
+- busy 并发守卫：同一 session 同时仅处理一个 chat，并发请求返回 409；`/api/stop` 不占用守卫，仍可打断 busy 会话。
+- 音区从请求体 `zone` 字段提取（校验 `AUDIO_ZONES`），回退到会话音区，缺省 `front_left`。
 
 **A2A gRPC 服务器模式**（`python3 main.py --a2a`）：
 
@@ -123,6 +147,7 @@ A2AServiceServicer (a2a_server.py)
 | `a2a_agent.py`       | A2A 适配层：`TaskStore`（context_id→CockpitAgent，上限 50，LRU 淘汰，线程安全；busy 守卫 `try_acquire_context`/`release_context`）、`extract_text`/`extract_zone`/`build_agent_message` 消息转换 | context_id 相同复用同一 agent（共享对话历史）；`metadata["zone"]` 提取音区，缺省 front_left |
 | `a2a_server.py`      | A2A gRPC 服务器：`A2AServiceServicer` 实现 `GetExtendedAgentCard`/`SendMessage`/`SendStreamingMessage`/`GetTask`/`CancelTask`；task_id/context_id 解析；busy 并发守卫；`needs_input` → INPUT_REQUIRED；`serve()` 启动 | `a2a/` 下 pb2 生成代码勿手改；未实现 RPC 返回 `UNIMPLEMENTED`，新增时同步更新此说明 |
 | `a2a_client.py`      | A2A gRPC 交互式客户端：`A2AClient` 流式发送、实时打印 Task/status_update/artifact_update 事件；`A2AClientSession` 管理 context_id 与 INPUT_REQUIRED 自动续接（下一轮带 task_id） | 纯 gRPC 客户端，不依赖 `llm_config.py`；命令 `/exit`/`/clear`/`/zone`/`/help` |
+| `web_console.py`     | Web 控制台：`WebConsoleHandler` 路由（`/api/state`/`chat`/`stop`/`config`/`clear`/`reload`）；`WebSessionStore` 会话管理（上限 50，LRU 淘汰，busy 守卫）；`chat_stream` 回调 → SSE 事件；`serve_web()` 启动 | 纯标准库 HTTP（ThreadingHTTPServer）；每会话经 `llm_factory` 创建独立 LLM 客户端，provider 切换互不影响；无认证仅本地/内网用 |
 
 ## 6. 运行方式
 
@@ -144,6 +169,10 @@ python3 main.py -i
 python3 main.py --a2a
 python3 main.py --a2a --a2a-host 0.0.0.0 --a2a-port 50051
 
+# Web 控制台模式（浏览器访问 http://127.0.0.1:8080，SSE 流式对话 + 停止/清空/切换）
+python3 main.py --web
+python3 main.py --web --web-host 127.0.0.1 --web-port 8080
+
 # A2A gRPC 交互式客户端（连本地服务器，流式多轮对话 + INPUT_REQUIRED 自动续接）
 python3 a2a_client.py
 python3 a2a_client.py --host 127.0.0.1 --port 50051
@@ -153,6 +182,7 @@ python3 a2a_client.py --host 127.0.0.1 --port 50051
 > **偏好持久化**：REPL 中 `/effort` `/provider` 切换会写入 `~/.cockpit_agent/prefs.json`，下次启动自动恢复；命令行显式参数优先且不写回。优先级：命令行 > 持久化 > 代码默认。
 > **技能**：技能目录为 `~/.cockpit_agent/skills/`，每个含 `SKILL.md` 的子目录即一个技能；REPL 中 `/skill [name]` 查看或显式加载，`/reload` 重新发现技能并刷新 System Prompt。
 > **A2A 模式**：`--a2a` 启动 gRPC 服务器（insecure，无认证，仅供内网/开发环境）；`context_id` 相同的请求共享同一对话上下文，最多同时维护 50 个上下文（LRU 淘汰）；需本地 `llm_config.py` 提供真实供应商配置。歧义指令可触发 `request_user_input` 澄清（任务转 `INPUT_REQUIRED`，用 `task_id` 续接）。
+> **Web 控制台模式**：`--web` 启动 HTTP 服务器（无认证，仅本地/内网用，默认 127.0.0.1:8080）；每个浏览器会话独立对话上下文（上限 50，LRU 淘汰）；前端支持思考过程折叠、工具调用展示、⏹ 停止、🗑 清空、技能列表；需本地 `llm_config.py` 提供真实供应商配置（未提供时用 MockLLMClient 跑通）。
 
 ## 7. 测试约定
 
