@@ -132,3 +132,172 @@ body {
 .key-del {
   font-size: clamp(16px, 5vw, 22px);
 }
+
+/* ---------- ZYLAB-12 增强 ---------- */
+
+/* 显示区元信息行：内存指示 + 算式 */
+.meta-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 8px;
+  width: 100%;
+}
+
+.memory-flag {
+  display: none;
+  flex-shrink: 0;
+  color: var(--key-op-bg);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  border: 1px solid var(--key-op-bg);
+  border-radius: 5px;
+  padding: 0 5px;
+}
+
+.memory-flag.is-visible {
+  display: inline-block;
+}
+
+/* 内存键行 */
+.keys-memory {
+  margin-top: 12px;
+}
+
+.key-mem {
+  aspect-ratio: auto;
+  min-height: 40px;
+  border-radius: 14px;
+  font-size: 17px;
+  font-weight: 600;
+  background: #2c2c2e;
+  color: var(--key-op-bg);
+}
+
+.key-mem:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.key-mem:disabled:active {
+  filter: none;
+  transform: none;
+}
+
+/* 历史面板 */
+.history {
+  margin-top: 12px;
+  background: var(--bg);
+  border-radius: 14px;
+  padding: 10px 12px 8px;
+}
+
+.history-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.history-title {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.history-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.history-btn {
+  appearance: none;
+  background: none;
+  border: none;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--key-op-bg);
+  cursor: pointer;
+}
+
+.history-btn:disabled {
+  color: rgba(255, 255, 255, 0.25);
+  cursor: default;
+}
+
+.history-btn:focus-visible {
+  outline: 2px solid var(--key-op-bg);
+  outline-offset: 1px;
+}
+
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 150px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.history-list li + li {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.history-item {
+  appearance: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  width: 100%;
+  background: none;
+  border: none;
+  padding: 8px 6px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-family: inherit;
+  color: var(--display-fg);
+  cursor: pointer;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.history-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.history-item:focus-visible {
+  outline: 2px solid var(--key-op-bg);
+}
+
+.history-expr {
+  color: rgba(255, 255, 255, 0.55);
+  word-break: break-all;
+}
+
+.history-result {
+  color: var(--display-fg);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.history-empty {
+  margin: 6px 0 4px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.35);
+  text-align: center;
+}
+
+/* 读屏专用播报区 */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}

@@ -9,9 +9,20 @@
 <body>
   <main class="calculator" aria-label="计算器">
     <div class="display-wrap">
-      <div id="expression" class="expression" aria-hidden="true"></div>
+      <div class="meta-row">
+        <span id="memory-flag" class="memory-flag" aria-hidden="true">M</span>
+        <div id="expression" class="expression" aria-hidden="true"></div>
+      </div>
       <div id="display" class="display" role="status" aria-live="polite" aria-label="计算结果">0</div>
     </div>
+
+    <div class="keys keys-memory" role="group" aria-label="内存键">
+      <button class="key key-mem" data-action="memory-clear" aria-label="清空内存">MC</button>
+      <button class="key key-mem" data-action="memory-recall" aria-label="读取内存">MR</button>
+      <button class="key key-mem" data-action="memory-sub" aria-label="从内存减去当前值">M−</button>
+      <button class="key key-mem" data-action="memory-add" aria-label="把当前值加入内存">M+</button>
+    </div>
+
     <div class="keys" role="group" aria-label="按键区">
       <button class="key key-fn" data-action="clear">AC</button>
       <button class="key key-fn" data-action="sign">±</button>
@@ -38,6 +49,20 @@
       <button class="key key-del" data-action="delete">DEL</button>
       <button class="key key-equals" data-action="equals">=</button>
     </div>
+
+    <section class="history" aria-label="计算历史">
+      <div class="history-head">
+        <span class="history-title">历史</span>
+        <div class="history-actions">
+          <button type="button" id="undo-btn" class="history-btn" data-action="undo" aria-label="撤销上一步操作（Ctrl+Z）">撤销</button>
+          <button type="button" id="clear-history-btn" class="history-btn" aria-label="清空历史记录">清空</button>
+        </div>
+      </div>
+      <ul id="history-list" class="history-list"></ul>
+      <p id="history-empty" class="history-empty">暂无历史记录</p>
+    </section>
+
+    <div id="live-region" class="sr-only" role="status" aria-live="polite"></div>
   </main>
   <script src="calculator.js" defer></script>
 </body>
