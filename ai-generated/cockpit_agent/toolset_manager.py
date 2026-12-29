@@ -70,10 +70,35 @@ class ToolsetManager:
     # 加载全量工具集配置
     with open(config_path, "r", encoding="utf-8") as f:
       self.all_toolsets_config = json.load(f)
+    # 外部工具集懒加载回调 provider(toolset_id) → tools
+    self._toolset_provider = None
 
   def is_valid_toolset(self, toolset_id: str) -> bool:
     """校验工具集ID是否合法"""
     return toolset_id in self.all_toolsets_config
+
+  def register_external_toolsets(self, external: dict):
+    """注册外部来源工具集（如MCP），tools 可为 None 占位经 provider 懒加载"""
+    self.all_toolsets_config.update(external)
+
+  def set_toolset_provider(self, provider):
+    """设置外部工具集懒加载回调 provider(toolset_id) → tools 列表"""
+    self._toolset_provider = provider
+
+  def _resolve_tools(self, toolset_id: str) -> list | None:
+    """解析工具定义；tools为None占位时调用外部provider懒加载并回写缓存"""
+    cfg = self.all_toolsets_config[toolset_id]
+    tools = cfg.get("tools")
+    if tools is not None:
+      return tools
+    if self._toolset_provider is None:
+      return None
+    try:
+      tools = self._toolset_provider(toolset_id)
+    except Exception:
+      return None
+    cfg["tools"] = tools
+    return tools
 
   def load_toolsets(self, toolset_ids: list) -> dict:
     """批量加载工具集，返回结构化结果"""
@@ -94,6 +119,15 @@ class ToolsetManager:
         loaded.append(self._build_load_result(toolset_id))
         continue
 
+      # 解析工具定义（外部工具集占位经provider懒加载）
+      tools = self._resolve_tools(toolset_id)
+      if tools is None:
+        failed.append({
+            "toolset_id": toolset_id,
+            "reason": "工具集加载失败"
+        })
+        continue
+
       # 超上限则淘汰最久未使用的
       while len(self.active_toolsets) >= self.max_active:
         oldest_id = next(iter(self.active_toolsets))
@@ -101,7 +135,7 @@ class ToolsetManager:
 
       # 加载新工具集
       cfg = self.all_toolsets_config[toolset_id]
-      self.active_toolsets[toolset_id] = cfg["tools"]
+      self.active_toolsets[toolset_id] = tools
       loaded.append(self._build_load_result(toolset_id))
 
     status = "success" if not failed else "partial_success"

@@ -124,7 +124,7 @@ class CockpitRePL:
     print("=" * 50)
     print("  智能座舱车载助手 - 交互模式")
     print("  命令: /exit 退出 | /clear 清空历史 | /history 查看历史 | /effort [none|low|high|max] 查看或切换思考深度 | /provider [id] 查看或切换 LLM 供应商 | /zone [front_left|front_right|rear_left|rear_right] 查看或切换音区")
-    print("        /skill [name1 name2] 查看或加载技能 | /reload 重新发现技能并刷新上下文")
+    print("        /skill [name1 name2] 查看或加载技能 | /reload 重新发现技能并刷新上下文 | /mcp [login <server>] 查看MCP状态或进行OAuth授权")
     print("  生成期间按 Esc 打断")
     print("=" * 50)
 
@@ -166,9 +166,11 @@ class CockpitRePL:
       self._handle_skill(parts[1].split() if len(parts) > 1 else [])
     elif parts[0] == "/reload":
       self._handle_reload()
+    elif parts[0] == "/mcp":
+      self._handle_mcp(parts[1] if len(parts) > 1 else None)
     else:
       print(f"未知命令: {cmd}")
-      print("可用命令: /exit /clear /history /effort /provider /zone /skill /reload")
+      print("可用命令: /exit /clear /history /effort /provider /zone /skill /reload /mcp")
 
   def _save_pref(self, key, value):
     """持久化偏好,失败仅警告,不影响内存切换"""
@@ -260,6 +262,34 @@ class CockpitRePL:
     self.agent.reload_skills()
     names = self.agent.skill_manager.get_all_skill_names()
     print(f"技能已重新发现，当前可用技能({len(names)}个): {', '.join(names) or '无'}")
+
+  def _handle_mcp(self, arg_str):
+    """查看MCP服务器状态，或对HTTP类型服务器进行OAuth授权"""
+    mgr = getattr(self.agent, "mcp_manager", None)
+    if mgr is None or not mgr.enabled:
+      print("未配置任何MCP服务器（配置: ~/.cockpit_agent/mcp_config.json）")
+      return
+    if not arg_str:
+      for s in mgr.get_status():
+        print(f"  - {s['name']} ({s['transport']}) [{s['toolset_id']}]: {s['state']}")
+      print("提示: /mcp login <server> 对HTTP类型服务器进行OAuth授权")
+      return
+    parts = arg_str.split(maxsplit=1)
+    if parts[0] != "login" or len(parts) < 2:
+      print("用法: /mcp login <server>")
+      return
+    self._mcp_login(parts[1].strip(), mgr)
+
+  def _mcp_login(self, server_name, mgr):
+    """交互式OAuth授权，成功后提示可用load_toolsets激活"""
+    print(f"开始对MCP服务器 {server_name} 进行OAuth授权，即将打开浏览器...")
+    try:
+      mgr.authorize(server_name)
+    except Exception as e:
+      print(f"授权失败: {e}")
+      return
+    print(f"授权成功，token已保存到 ~/.cockpit_agent/mcp_tokens/。")
+    print(f"现在可通过 load_toolsets 加载工具集 mcp:{server_name} 使用其工具。")
 
   def _clear_history(self):
     from config import build_system_prompt

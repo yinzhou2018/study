@@ -43,6 +43,8 @@ cockpit_agent/
 ├── toolset_manager.py     # ToolsetManager：加载/LRU淘汰/动态组装工具列表/生成 toolset listing
 ├── tool_gateway.py        # ToolGateway：白名单→权限→安全→执行，集中拦截
 ├── skill_manager.py       # SkillManager：技能发现/解析SKILL.md/生成load_skills工具/生成skill listing
+├── mcp_auth.py            # MCP OAuth：元数据发现/DCR/PKCE交互授权/token静默刷新与持久化（仅HTTP传输）
+├── mcp_manager.py         # MCPManager：外部MCP服务器接入（stdio/HTTP双传输），工具集 mcp:<server> 注入
 ├── zone_context.py        # 多音区用户消息标签的打包/解析（[zone=xx,user=yy]）
 ├── cli_repl.py            # CockpitRePL：交互式 REPL + Esc 打断监听 + 耗时统计
 ├── prefs.py               # provider/effort 偏好持久化：~/.cockpit_agent/prefs.json 读写与启动优先级解析
@@ -54,10 +56,12 @@ cockpit_agent/
 ├── .gitignore             # 忽略 venv/ __pycache__/ llm_config.py
 └── .vscode/settings.json
 
-# 技能目录（用户级，不在仓库内）
+# 技能目录与MCP配置（用户级，不在仓库内）
 ~/.cockpit_agent/
-└── skills/                # 技能发现目录，每个子目录含 SKILL.md 即一个技能
-    └── <skill-name>/SKILL.md
+├── skills/                # 技能发现目录，每个子目录含 SKILL.md 即一个技能
+│   └── <skill-name>/SKILL.md
+├── mcp_config.json        # MCP服务器配置（servers数组：stdio含command/args/env，http含url/可选client_id/secret/scopes）
+└── mcp_tokens/            # MCP OAuth token 持久化（chmod 600，不入库）
 ```
 
 ## 4. 架构与数据流
@@ -74,7 +78,7 @@ CockpitAgent.chat / chat_stream
   ▼
 模型返回 tool_calls？
   ├─ load_skills → SkillManager.load_skills（技能内容嵌入工具结果消息的 content 字段）
-  ├─ load_toolsets → ToolsetManager.load_toolsets（LRU 淘汰，更新可用工具）
+  ├─ load_toolsets → ToolsetManager.load_toolsets（LRU 淘汰，更新可用工具；mcp:<server> 经 MCPManager 懒连接）
   ├─ request_user_input → 不执行操作，置 agent.needs_input 并终止本轮返回澄清问题（A2A 层任务转 INPUT_REQUIRED）
   ├─ list_active_toolsets / 业务工具 → ToolGateway.execute
   │        └─ check_whitelist → check_permission(音区) → check_security(车速等) → 执行 → 回填 tool 结果
@@ -135,14 +139,16 @@ A2AServiceServicer (a2a_server.py)
 | 模块                 | 职责                                                                                                                                                               | 改动注意                                                            |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
 | `config.py`          | System Prompt 模板、`build_system_prompt`、音区常量、`MOCK_VEHICLE_STATE`、`MAX_ACTIVE_TOOLSETS=3`、`MAX_USER_TURNS=20` | System Prompt 模板**全程固定**，改动会破坏 Prefix Cache 假设；含 `request_user_input` 澄清规则        |
-| `toolset_manager.py` | 从 `toolsets.json` 加载全量配置；`build_system_tools`（含 `load_toolsets`/`list_active_toolsets`/`request_user_input`，enum 动态来自 toolsets.json）；`load_toolsets` 实现 LRU 淘汰；`get_current_tools` 动态拼装；`get_toolset_listing` 生成 System Prompt 中的工具集清单 | 工具集 ID 是 enum 真相源，新增/删除工具集必须同步 `toolsets.json`   |
+| `toolset_manager.py` | 从 `toolsets.json` 加载全量配置；`build_system_tools`（含 `load_toolsets`/`list_active_toolsets`/`request_user_input`，enum 动态来自 toolsets.json）；`load_toolsets` 实现 LRU 淘汰；`_resolve_tools` 对 tools=None 占位的外部工具集经 provider 懒加载；`register_external_toolsets`/`set_toolset_provider` 供 MCP 注入；`get_toolset_listing` 生成 System Prompt 中的工具集清单 | 工具集 ID 是 enum 真相源；MCP 工具集 ID 为 `mcp:<server>`，注入后 enum/listing/LRU 自动生效 |
+| `mcp_manager.py`     | `MCPManager`：加载用户级 `~/.cockpit_agent/mcp_config.json`；`MCPStdioClient`（换行分隔 JSON-RPC 2.0 子进程，懒启动+initialize 握手）；`MCPHttpClient`（Streamable HTTP + Bearer + Mcp-Session-Id）；工具名 `mcp__<server>__<tool>` 转换；`load_server_tools` 懒加载回调；未认证时返回 `auth_required` | 一个 MCP Server ≈ 一个工具集；MCP 工具不受音区权限/车辆安全校验约束，仅白名单校验 |
 | `skill_manager.py`   | 从 `~/.cockpit_agent/skills/` 发现技能；解析 SKILL.md frontmatter；`load_skills` 将技能内容嵌入工具结果消息（`content` 字段）；`get_skill_listing` 生成 System Prompt 中的技能清单；`get_system_tool` 生成 `load_skills` 工具定义 | 技能名是 `SKILL.md` 中 frontmatter `name` 字段；新增技能只需在目录中添加，无需修改代码 |
-| `tool_gateway.py`    | 三段校验（白名单→权限→安全）后执行；`DRIVER_ONLY_TOOLS` 定义主驾专属工具                                                                                           | 新增涉及行车安全/门锁/放电/泊车的工具，务必加入 `DRIVER_ONLY_TOOLS` |
+| `mcp_auth.py`        | MCP HTTP 传输的 OAuth 认证：`discover_auth_metadata`（401→resource metadata→AS metadata 回退链）；`dynamic_register`（RFC 7591，优先DCR、回退预注册 client_id）；PKCE 授权码流程（本地回调监听+浏览器+手动粘贴兜底）；`ensure_token` 静默刷新 | 仅 REPL `/mcp login` 交互式授权；token 存 `~/.cockpit_agent/mcp_tokens/` chmod 600；测试 monkeypatch `mcp_auth.requests` |
+| `tool_gateway.py`    | 三段校验（白名单→权限→安全）后执行；`mcp__*` 工具白名单通过后直接分流 MCPManager（免音区/安全校验）；`DRIVER_ONLY_TOOLS` 定义主驾专属工具                                                                                           | 新增涉及行车安全/门锁/放电/泊车的工具，务必加入 `DRIVER_ONLY_TOOLS` |
 | `zone_context.py`    | 用户消息打 `[zone=,user=]` 前缀，解析用户消息音区标签                                                                                                            | 多音区规则见 System Prompt「多音区多用户对话」段                    |
 | `llm_client.py`      | `MockLLMClient` 关键词匹配模拟工具调用链（含 `request_user_input` 歧义触发）；`OpenAICompatibleLLM` 支持运行期 `configure` 重配供应商                                                                   | 流式需正确合并 `tool_calls` 增量（按 index 累加 name/arguments）    |
 | `llm_config.py`      | `PROVIDERS` 注册表，每供应商绑定 `build_effort_payload`；`build_effort_payload(effort, provider)` 统一入口                                                         | **已 gitignore**，含真实 api_key；改动需本地保留，勿提交            |
-| `cockpit_agent.py`   | 编排：消息管理、工具调用分派（`_dispatch_tool`）、`needs_input` 状态、打断、历史裁剪（`_trim_history`）、`set_provider`/`reload_skills` 运行期切换                                             | `request_user_input` 置 `needs_input` 并终止本轮；A2A 层据此转 INPUT_REQUIRED |
-| `cli_repl.py`        | REPL 命令 `/exit /clear /history /effort /provider /zone /skill /reload`；`EscListener` 后台线程监听 Esc                                                     | 打断后需 `_flush_input` 清空残留输入，否则污染下一次 `input()`      |
+| `cockpit_agent.py`   | 编排：消息管理、工具调用分派（`_dispatch_tool`）、`needs_input` 状态、打断、历史裁剪（`_trim_history`）、`set_provider`/`reload_skills` 运行期切换                                             | 构造时创建 `MCPManager`（mcp_config_path 可注入），配置缺失时 MCP 禁用；`request_user_input` 置 `needs_input` 并终止本轮；A2A 层据此转 INPUT_REQUIRED |
+| `cli_repl.py`        | REPL 命令 `/exit /clear /history /effort /provider /zone /skill /reload /mcp [login <server>]`；`EscListener` 后台线程监听 Esc                                                     | `/mcp` 查看服务器状态；`/mcp login` 触发 OAuth 浏览器授权（token 持久化，仅需一次）；打断后需 `_flush_input` 清空残留输入，否则污染下一次 `input()`      |
 | `prefs.py`           | 偏好持久化（`~/.cockpit_agent/prefs.json`）：`load_prefs`/`save_prefs`/`update_pref`/`resolve_pref`                                                              | 不依赖业务配置，校验由调用方传入 valid 集合，避免循环依赖             |
 | `a2a_agent.py`       | A2A 适配层：`TaskStore`（context_id→CockpitAgent，上限 50，LRU 淘汰，线程安全；busy 守卫 `try_acquire_context`/`release_context`）、`extract_text`/`extract_zone`/`build_agent_message` 消息转换 | context_id 相同复用同一 agent（共享对话历史）；`metadata["zone"]` 提取音区，缺省 front_left |
 | `a2a_server.py`      | A2A gRPC 服务器：`A2AServiceServicer` 实现 `GetExtendedAgentCard`/`SendMessage`/`SendStreamingMessage`/`GetTask`/`CancelTask`；task_id/context_id 解析；busy 并发守卫；`needs_input` → INPUT_REQUIRED；`serve()` 启动 | `a2a/` 下 pb2 生成代码勿手改；未实现 RPC 返回 `UNIMPLEMENTED`，新增时同步更新此说明 |
@@ -181,6 +187,7 @@ python3 a2a_client.py --host 127.0.0.1 --port 50051
 > 真实供应商调用依赖本地 `llm_config.py`（已 gitignore）。未提供时，MockLLMClient 可跑通全部流程。
 > **偏好持久化**：REPL 中 `/effort` `/provider` 切换会写入 `~/.cockpit_agent/prefs.json`，下次启动自动恢复；命令行显式参数优先且不写回。优先级：命令行 > 持久化 > 代码默认。
 > **技能**：技能目录为 `~/.cockpit_agent/skills/`，每个含 `SKILL.md` 的子目录即一个技能；REPL 中 `/skill [name]` 查看或显式加载，`/reload` 重新发现技能并刷新 System Prompt。
+> **MCP 能力**：在 `~/.cockpit_agent/mcp_config.json` 配置 `servers` 数组（stdio：`name/transport/command/args/env`；http：`name/transport/url` 及可选 `client_id/client_secret/scopes`）；每个 MCP Server 是一个 `mcp:<server>` 工具集，模型经 `load_toolsets` 按需激活（懒连接，LRU 同样生效），工具名为 `mcp__<server>__<tool>`。stdio 类型无需认证；http 类型首次使用前在 REPL 执行 `/mcp login <server>` 完成 OAuth 授权（发现→动态注册→PKCE→浏览器授权→token 持久化），token 过期自动静默刷新，失效时工具结果返回 `auth_required` 提示重新登录。
 > **A2A 模式**：`--a2a` 启动 gRPC 服务器（insecure，无认证，仅供内网/开发环境）；`context_id` 相同的请求共享同一对话上下文，最多同时维护 50 个上下文（LRU 淘汰）；需本地 `llm_config.py` 提供真实供应商配置。歧义指令可触发 `request_user_input` 澄清（任务转 `INPUT_REQUIRED`，用 `task_id` 续接）。
 > **Web 控制台模式**：`--web` 启动 HTTP 服务器（无认证，仅本地/内网用，默认 127.0.0.1:8080）；每个浏览器会话独立对话上下文（上限 50，LRU 淘汰）；前端支持思考过程折叠、工具调用展示、⏹ 停止、🗑 清空、技能列表；需本地 `llm_config.py` 提供真实供应商配置（未提供时用 MockLLMClient 跑通）。
 
@@ -213,6 +220,7 @@ python3 a2a_client.py --host 127.0.0.1 --port 50051
 
 - **新增工具集**：在 `toolsets.json` 添加条目（含 `name`/`description`/`tools`/可选 `execution_rules`）→ 在 `tool_gateway.py` 实现各工具执行分支 → 涉及安全/权限的补充 `check_security`/`DRIVER_ONLY_TOOLS` → 同步更新 `toolsets.md` 文档。
 - **新增技能**：在 `~/.cockpit_agent/skills/` 下创建目录并写入 `SKILL.md`（含 frontmatter `name`/`description`）→ REPL 中 `/reload` 重新发现 → 模型按需调用 `load_skills` 加载。技能与工具集独立，无需修改 `toolsets.json`。
+- **接入 MCP 服务器**：在 `~/.cockpit_agent/mcp_config.json` 的 `servers` 数组添加条目（stdio 含 `command/args`，http 含 `url`，http 需认证时可选配预注册 `client_id/client_secret/scopes`）→ 重启会话后工具集清单自动包含 `mcp:<name>` → http 类型在 REPL 执行 `/mcp login <server>` 授权。无需修改代码；MCP 工具不受音区权限/安全校验约束。
 - **新增供应商**：在 `llm_config.py` 的 `PROVIDERS` 注册，绑定该供应商的 `build_effort_payload` 函数 → 确保 `build_effort_payload(effort, provider_id)` 覆盖所有 effort 模式。
 - **调整思考深度**：`EFFORT_MODES`/`DEFAULT_EFFORT` 在 `llm_config.py`；改动映射函数后同步修测试。
 - **持久化偏好**：`prefs.py` 读写 `~/.cockpit_agent/prefs.json`；`resolve_pref` 负责命令行>持久化>默认的优先级。新增需持久化的偏好项时，在 `main.py` 启动解析与 `cli_repl.py` 切换处同步接入，并 monkeypatch `PREFS_FILE` 补测试。
