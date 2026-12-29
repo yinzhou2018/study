@@ -909,8 +909,9 @@ TOOL_HANDLERS = {
 
 
 class ToolGateway:
-  def __init__(self, toolset_manager):
+  def __init__(self, toolset_manager, mcp_manager=None):
     self.toolset_manager = toolset_manager
+    self.mcp_manager = mcp_manager
     self.vehicle_state = MOCK_VEHICLE_STATE.copy()
 
   def check_whitelist(self, tool_name: str) -> bool:
@@ -939,11 +940,21 @@ class ToolGateway:
       return False, f"{requesting_zone}音区无权限调用{tool_name}"
     return True, "权限校验通过"
 
+  def _execute_mcp(self, tool_name: str, arguments: dict) -> dict:
+    """执行MCP外部工具：仅白名单校验，不受音区权限与车辆安全规则约束"""
+    if not self.mcp_manager:
+      return {"status": "failed", "message": "MCP能力未启用"}
+    return self.mcp_manager.call_tool_by_name(tool_name, arguments)
+
   def execute(self, tool_name: str, arguments: dict,
               requesting_zone: str = DEFAULT_ZONE) -> dict:
-    """执行工具：白名单→权限→安全→分发表调用"""
+    """执行工具：白名单→(MCP分流|权限→安全)→分发表调用"""
     if not self.check_whitelist(tool_name):
       return {"status": "failed", "message": "工具不在当前激活工具集白名单内"}
+
+    # MCP外部工具：白名单通过后直接转发MCP管理器
+    if tool_name.startswith("mcp__"):
+      return self._execute_mcp(tool_name, arguments)
 
     allowed, permission_msg = self.check_permission(tool_name, requesting_zone)
     if not allowed:

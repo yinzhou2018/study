@@ -3,6 +3,7 @@ import json
 from config import DEFAULT_USER_ID, DEFAULT_ZONE, MAX_USER_TURNS, build_system_prompt
 from llm_client import MockLLMClient, OpenAICompatibleLLM
 from llm_config import DEFAULT_EFFORT, DEFAULT_PROVIDER_ID, PROVIDERS
+from mcp_manager import DEFAULT_MCP_CONFIG_PATH, MCPManager
 from skill_manager import SkillManager
 from tool_gateway import ToolGateway
 from toolset_manager import ToolsetManager
@@ -10,11 +11,21 @@ from zone_context import tag_user_message
 
 
 class CockpitAgent:
-  def __init__(self, llm_client=None, provider_id=None, skills_dir=None):
+  def __init__(self, llm_client=None, provider_id=None, skills_dir=None,
+               mcp_config_path=None):
     self.llm = llm_client or MockLLMClient()
     self.toolset_manager = ToolsetManager()
     self.skill_manager = SkillManager(skills_dir=skills_dir)
-    self.tool_gateway = ToolGateway(self.toolset_manager)
+    # MCP外部工具集：配置缺失/为空时为禁用状态，不注入任何工具集
+    self.mcp_manager = MCPManager(
+        config_path=mcp_config_path or DEFAULT_MCP_CONFIG_PATH)
+    if self.mcp_manager.enabled:
+      self.toolset_manager.register_external_toolsets(
+          self.mcp_manager.get_toolset_configs())
+      self.toolset_manager.set_toolset_provider(
+          self.mcp_manager.load_server_tools)
+    self.tool_gateway = ToolGateway(
+        self.toolset_manager, mcp_manager=self.mcp_manager)
     # 初始化消息：System Prompt(含动态工具集列表 + 技能清单) + 空对话
     self.messages = [
         {"role": "system", "content": build_system_prompt(
