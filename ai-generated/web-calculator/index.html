@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Web 计算器</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="calculator" aria-label="计算器">
+    <div class="display-wrap">
+      <div id="expression" class="expression" aria-hidden="true"></div>
+      <div id="display" class="display" role="status" aria-live="polite" aria-label="计算结果">0</div>
+    </div>
+    <div class="keys" role="group" aria-label="按键区">
+      <button class="key key-fn" data-action="clear">AC</button>
+      <button class="key key-fn" data-action="sign">±</button>
+      <button class="key key-fn" data-action="percent">%</button>
+      <button class="key key-op" data-operator="÷">÷</button>
+
+      <button class="key" data-digit="7">7</button>
+      <button class="key" data-digit="8">8</button>
+      <button class="key" data-digit="9">9</button>
+      <button class="key key-op" data-operator="×">×</button>
+
+      <button class="key" data-digit="4">4</button>
+      <button class="key" data-digit="5">5</button>
+      <button class="key" data-digit="6">6</button>
+      <button class="key key-op" data-operator="−">−</button>
+
+      <button class="key" data-digit="1">1</button>
+      <button class="key" data-digit="2">2</button>
+      <button class="key" data-digit="3">3</button>
+      <button class="key key-op" data-operator="+">+</button>
+
+      <button class="key key-zero" data-digit="0">0</button>
+      <button class="key" data-action="decimal">.</button>
+      <button class="key key-del" data-action="delete">DEL</button>
+      <button class="key key-equals" data-action="equals">=</button>
+    </div>
+  </main>
+  <script src="calculator.js" defer></script>
+</body>
+</html>
